@@ -1,0 +1,16 @@
+FROM jupyter/base-notebook:python-3.7
+
+USER root
+RUN apt-get update && apt-get install -y openjdk-8-jdk && rm -rf /var/lib/apt/lists/*
+ENV JAVA_HOME=/usr/lib/jvm/java-8-openjdk-amd64
+ENV PATH=$JAVA_HOME/bin:$PATH
+
+USER $NB_UID
+RUN python3.7 -m pip install pyspark==3.2.1 findspark
+ENV SPARK_HOME=/opt/conda/lib/python3.7/site-packages/pyspark
+ENV SPARK_CONF_DIR=/spark/conf
+ENV PATH=$SPARK_HOME/bin:$PATH
+
+# install additional python packages from requirements.txt
+COPY docker/requirements.txt /tmp/requirements.txt
+RUN pip install -r /tmp/requirements.txt

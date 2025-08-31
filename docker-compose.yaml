@@ -1,0 +1,157 @@
+services:
+  namenode:
+    image: bde2020/hadoop-namenode:2.0.0-hadoop3.2.1-java8
+    platform: linux/amd64
+    container_name: namenode
+    volumes:
+      - namenode-data:/hadoop/dfs/name
+    environment:
+      - CLUSTER_NAME=myhadoopcluster
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    ports:
+      - 50070:50070
+  datanode:
+    image: bde2020/hadoop-datanode:2.0.0-hadoop3.2.1-java8
+    platform: linux/amd64
+    container_name: datanode
+    volumes:
+      - datanode-data:/hadoop/dfs/data
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    ports:
+      - 50075:50075
+    depends_on:
+      namenode:
+        condition: service_started
+  hive-metastore-postgresql:
+    image: bde2020/hive-metastore-postgresql:2.3.0
+    platform: linux/amd64
+    container_name: hive-metastore-postgresql
+    expose:
+      - "5432"
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  hive-metastore:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    platform: linux/amd64
+    container_name: hive-metastore
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    command: /opt/hive/bin/hive --service metastore
+    depends_on:
+      hive-metastore-postgresql:
+        condition: service_healthy
+      namenode:
+        condition: service_started
+      datanode:
+        condition: service_started
+  hive-server:
+    image: bde2020/hive:2.3.2-postgresql-metastore
+    platform: linux/amd64
+    container_name: hive-server
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    ports:
+      - "10000:10000"
+    depends_on:
+      hive-metastore:
+        condition: service_started
+  spark-master:
+    image: bde2020/spark-master:3.2.1-hadoop3.2
+    platform: linux/amd64
+    container_name: spark-master
+    ports:
+      - 8080:8080
+      - 7077:7077
+    volumes:
+      - ${PWD}/hadoop-config/core-site.xml:/spark/conf/core-site.xml:ro
+      - ${PWD}/hadoop-config/hive-site.xml:/spark/conf/hive-site.xml:ro
+      - ${PWD}/hadoop-config/spark-defaults.conf:/spark/conf/spark-defaults.conf:ro
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    depends_on:
+      - namenode
+      - datanode
+      - hive-server
+  spark-worker:
+    image: bde2020/spark-worker:3.2.1-hadoop3.2
+    platform: linux/amd64
+    environment:
+      - SPARK_MASTER=spark://spark-master:7077
+    volumes:
+      - ${PWD}/hadoop-config/core-site.xml:/spark/conf/core-site.xml:ro
+      - ${PWD}/hadoop-config/hive-site.xml:/spark/conf/hive-site.xml:ro
+      - ${PWD}/hadoop-config/spark-defaults.conf:/spark/conf/spark-defaults.conf:ro
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    depends_on:
+      spark-master:
+        condition: service_started
+  spark-notebook:
+    build:
+      context: .
+      dockerfile: Dockerfile.notebook
+    platform: linux/amd64
+    container_name: spark-notebook
+    env_file:
+      - ${PWD}/docker/hadoop-hive.env
+    environment:
+      - JUPYTER_ENABLE_LAB=yes
+      - JUPYTER_TOKEN=easy
+    volumes:
+      - ${PWD}/notebooks:/home/jovyan/work/notebooks:rw
+      - ${PWD}/spark-pipelines:/home/jovyan/work/spark-pipelines:rw
+      - ${PWD}/hadoop-config/core-site.xml:/spark/conf/core-site.xml:ro
+      - ${PWD}/hadoop-config/hive-site.xml:/spark/conf/hive-site.xml:ro
+      - ${PWD}/hadoop-config/spark-defaults.conf:/spark/conf/spark-defaults.conf:ro
+    ports:
+      - "8888:8888"
+    depends_on:
+      spark-master:
+        condition: service_started
+      spark-worker:
+        condition: service_started
+      hive-server:
+        condition: service_started
+  hue-postgres:
+    image: postgres:14-alpine
+    platform: linux/amd64
+    container_name: hue-postgres
+    environment:
+      - POSTGRES_USER=hue
+      - POSTGRES_PASSWORD=hue
+      - POSTGRES_DB=hue
+    volumes:
+      - hue_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hue"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+  hue:
+    image: gethue/hue:4.11.0
+    platform: linux/amd64
+    container_name: hue
+    volumes:
+      - hue-data:/hue
+      - ${PWD}/hadoop-config/hue.ini:/usr/share/hue/desktop/conf/z-hue-overrides.ini:ro
+      - ${PWD}/docker/hue-init.sh:/hue-init.sh:ro
+    entrypoint: ["/bin/bash", "/hue-init.sh"]
+    environment:
+      HUE_CONF_DIR: /usr/share/hue/desktop/conf
+    depends_on:
+      hue-postgres:
+        condition: service_healthy
+    ports:
+      - "8889:8888"
+volumes:
+  namenode-data:
+  datanode-data:
+  hue-data:
+  hue_db:
